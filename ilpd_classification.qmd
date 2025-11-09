@@ -1,0 +1,253 @@
+---
+title: "ILPD_CLassification"
+author: "Eric L. Dias"
+format: pdf
+editor: visual
+---
+
+## Liver Disease Classification using Logistic Regression with Lasso Regularization
+
+```{r}
+library(readr)
+ilpd<- read_csv("ILPD.csv", show_col_types = FALSE)
+df <- as.data.frame(ilpd)
+head(df)
+```
+
+### Cleaning of Data and Renaming of Columns
+
+```{r}
+colnames(df) <- c(
+  "Age",
+  "Gender",
+  "Total Bilirubin",
+  "Direct Bilirubin",
+  "Alkaline Phosphotase",
+  "Alamine Aminotransferase",
+  "Aspartate Aminotransferase",
+  "Total Proteins",
+  "Albumin",
+  "Albumin and Globulin Ratio",
+  "Has Liver Disease"
+)
+
+df_clean <- df[complete.cases(df), ]
+```
+
+The columns came unnamed so I named them according to what they represent. I also deleted rows which had missing values.
+
+### Gender Distribution
+
+```{r, warning=FALSE}
+library(ggplot2)
+df_plot <- df_clean
+df_plot$Gender <- factor(df_clean$Gender, levels = c("Female","Male"), labels = c("Female", "Male"))
+
+ggplot(df_plot, aes(x = Gender, fill = Gender)) +
+  geom_bar() +
+  scale_fill_manual(values = c("Male" = "blue", "Female" = "pink")) +
+  geom_text(stat = "count", aes(label = ..count..), vjust = 3) +
+  labs(title = "Gender Distribution", x = "Gender", y = "Count") +
+  theme_minimal()
+```
+
+More males are in this dataset than females. It may or may not make sense to have different models for both genders. Before I do that however I will run a model on the entire dataset and see if the L1 Penalty deems gender to be significant.
+
+### Logistic Regression with Lasso(L1) Penalty for Feature Selection
+
+```{r}
+library(glmnet)
+library(Matrix)
+
+set.seed(123)
+train_index <- sample(1:nrow(df_clean), size = 0.8 * nrow(df_clean))
+train_df <- df_clean[train_index, ]
+test_df <- df_clean[-train_index, ]
+
+X_train <- model.matrix(~ . -1, train_df[, -11])
+y_train <- ifelse(train_df[[11]] == 1, 1, 0)
+#original coding was 1 for negative and 2 for positive. I am making it 0 for negative and 1 for positive
+
+set.seed(123)
+fit <- cv.glmnet(X_train, y_train, family = "binomial", alpha = 1, nfolds=5)
+
+best_lambda <- fit$lambda.min
+print(coef(fit, s = "lambda.min"), digits=6)
+
+X_test <- model.matrix(~ . -1, test_df[, -11])
+y_test <- ifelse(test_df[[11]] == 1, 1, 0)
+
+prob <- predict(fit, newx = X_test, s = best_lambda, type = "response")
+pred_class <- ifelse(prob > 0.5, 1, 0)
+
+conf <- table(Predicted = pred_class, Actual = y_test)
+conf
+
+
+```
+
+### Accuracy, Precision, and Recall
+
+```{r}
+acc <- (74+5)/116
+prec <- 74/(74+28)
+rec <- 74/(74+9)
+
+cat("Accuracy: ", acc, " Precision: ", prec, " Recall: ", rec)
+```
+
+Accuracy is (True Positives + True Negatives)/Total. Our Accuracy of 0.68 means that of all our predictions, 68% were correct.
+
+Precision is True Positives/(True Positives + False Positives). Our Precision of 0.73 means that of all the individuals that we selected as Positive, 73% were correctly selected.
+
+Recall is True Positives/(True Positives + False Negatives). Our Recall of 0.89 means that of all the truly positive individuals in our dataset, we caught 89% of them.
+
+The most significant features are GenderFemale, Alkaline Phosphotase, GenderMale, and Direct Bilirubin.
+
+Due to the fact that being Female is negatively correlated with having liver disease, I shall split the dataset into two: one for Females, and one for Males, and then use the same model on each to see if Precision and Accuracy can improve.
+
+### Splitting into Female and Male
+
+```{r}
+df_female <- df_clean[df_clean$Gender == "Female", ]
+df_female <- df_female[, -2]
+df_male   <- df_clean[df_clean$Gender == "Male", ]
+df_male <- df_male[, -2]
+```
+
+### Performing Logistic Regression w/ L1 Penalty on Female Dataset
+
+```{r}
+set.seed(123)
+
+train_index <- sample(1:nrow(df_female), size = 0.8 * nrow(df_female))
+
+train_df <- df_female[train_index, ]
+test_df <- df_female[-train_index, ]
+
+X_train <- model.matrix(~ . -1, train_df[, -10])
+y_train <- train_df[[10]]
+
+set.seed(123)
+fit <- cv.glmnet(X_train, y_train, family = "binomial", alpha = 1, nfolds=5)
+
+best_lambda <- fit$lambda.min
+print(coef(fit, s = "lambda.min"), digits=6)
+
+X_test <- model.matrix(~ . -1, test_df[, -10])
+y_test <- ifelse(test_df[[10]] == 1, 1, 0)
+
+prob <- predict(fit, newx = X_test, s = best_lambda, type = "response")
+pred_class <- ifelse(prob > 0.5, 1, 0)
+
+conf <- table(Predicted = pred_class, Actual = y_test)
+conf
+```
+
+### Accuracy, Precision, and Recall
+
+```{r}
+acc <- (3 + 4)/(28)
+prec <- 3/(3 + 2)
+rec <- 3/(3 + 19)
+
+cat("Accuracy: ", acc, " Precision: ", prec, " Recall: ", rec)
+```
+
+Model for Females has Low Accuracy, Precision, and Recall.
+
+### Performing Logistic Regression w/ L1 Penalty on Male Dataset
+
+```{r}
+set.seed(123)
+
+train_index <- sample(1:nrow(df_male), size = 0.8 * nrow(df_male))
+
+train_df <- df_male[train_index, ]
+test_df <- df_male[-train_index, ]
+
+X_train <- model.matrix(~ . -1, train_df[, -10])
+y_train <- train_df[[10]]
+
+set.seed(123)
+fit <- cv.glmnet(X_train, y_train, family = "binomial", alpha = 1, nfolds=5)
+
+best_lambda <- fit$lambda.min
+print(coef(fit, s = "lambda.min"), digits=6)
+
+X_test <- model.matrix(~ . -1, test_df[, -10])
+y_test <- ifelse(test_df[[10]] == 1, 1, 0)
+
+prob <- predict(fit, newx = X_test, s = best_lambda, type = "response")
+pred_class <- ifelse(prob > 0.5, 1, 0)
+
+conf <- table(Predicted = pred_class, Actual = y_test)
+conf
+```
+
+### Accuracy, Precision, and Recall
+
+```{r}
+acc <- (5 + 16)/88
+prec <- 5/(5+3)
+rec <- 5/(5+64)
+
+cat("Accuracy: ", acc, " Precision: ", prec, " Recall: ", rec)
+```
+
+Accuracy, Precision, and Recall have been reduced here as well.
+
+It makes sense not to split the data based on gender.
+
+### Natural Splines
+
+Now I will model the data using Natural Splines while still using Logistic Regression and the L1 Penalty
+
+Natural Splines fits multiple cubic functions to the data while keeping the tail ends linear(helps to prevent overfitting)
+
+```{r}
+library(splines)
+library(glmnet)
+library(Matrix)
+
+set.seed(123)
+train_index <- sample(1:nrow(df_clean), size = 0.8 * nrow(df_clean))
+train_df <- df_clean[train_index, ]
+test_df <- df_clean[-train_index, ]
+
+X_train <- model.matrix(~ ns(`Alkaline Phosphotase`, df=4) + 
+                          ns(`Direct Bilirubin`, df=4), data=train_df)[,-1]
+y_train <- ifelse(train_df[[11]] == 1, 1, 0)
+#original coding was 1 for negative and 2 for positive. I am making it 0 for negative and 1 for positive
+
+fit <- cv.glmnet(X_train, y_train, alpha=1, nfolds = 5)
+
+best_lambda <- fit$lambda.min
+print(coef(fit, s = "lambda.min"), digits=6)
+
+X_test <- model.matrix(~ ns(`Alkaline Phosphotase`, df=4) + 
+                         ns(`Direct Bilirubin`, df=4), data=test_df)[, -1]
+y_test <- ifelse(test_df[[11]] == 1, 1, 0)
+
+prob <- predict(fit, newx = X_test, s = best_lambda, type = "response")
+pred_class <- ifelse(prob > 0.5, 1, 0)
+
+conf <- table(Predicted = pred_class, Actual = y_test)
+conf
+```
+
+### Accuracy, Precision, Recall
+
+```{r}
+acc <- (69+7)/116
+prec <- 69/(69+26)
+rec <- 69/(69+14)
+
+cat("Accuracy: ", acc, " Precision: ", prec, " Recall: ", rec)
+```
+
+Accuracy, Precision, and Recall have all fallen slightly.
+
+### Conclusion:
+
+Both Logistic Regression w/ L1 Penalty as well as Natural Splines Logistic Regression w/ L1 Penalty are both good predictors of liver disease. Training on males and females separately does not make sense.
